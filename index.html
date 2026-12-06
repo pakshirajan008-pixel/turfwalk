@@ -21,6 +21,7 @@ html,body{height:100%;margin:0}body{background:var(--bg);color:var(--tx);font-fa
 .sw{width:42px;height:42px;border-radius:50%;border:3px solid transparent}.sw.on{border-color:var(--tx)}
 .mut{color:var(--mut)}
 .dp{width:52px;height:52px;border-radius:14px;background:var(--card);border:1px solid var(--bd);font-size:20px;touch-action:manipulation;user-select:none}
+.cat{position:absolute;transform:translate(-50%,-70%);width:40px;height:40px;filter:drop-shadow(0 2px 3px rgba(0,0,0,.45))}.cat svg{display:block;width:40px;height:40px}.cat b{position:absolute;top:40px;left:50%;transform:translateX(-50%);font:600 10px system-ui;white-space:nowrap;background:rgba(0,0,0,.65);color:#fff;padding:1px 6px;border-radius:6px}
 .pin{position:absolute;transform:translate(-50%,-50%);width:16px;height:16px;border-radius:50%;background:var(--c);border:3px solid #fff;box-shadow:0 0 0 2px var(--c)}
 .pin b{position:absolute;top:19px;left:50%;transform:translateX(-50%);font:600 10px system-ui;white-space:nowrap;background:rgba(0,0,0,.65);color:#fff;padding:1px 6px;border-radius:6px}
 /* minimal Leaflet CSS (inlined; hosted stylesheet cannot load) */
@@ -54,8 +55,8 @@ html,body{height:100%;margin:0}body{background:var(--bg);color:var(--tx);font-fa
   <div class="card p-4 flex flex-col gap-3">
     <div class="flex gap-2"><span class="inp" style="width:auto">+91</span><input id="phone" class="inp" type="tel" inputmode="numeric" maxlength="10" placeholder="Mobile number"></div>
     <input id="uname" class="inp" type="text" placeholder="Your name" maxlength="16" autocomplete="off" autocapitalize="words" autocorrect="off" spellcheck="false" enterkeyhint="done" style="user-select:text;-webkit-user-select:text">
-    <div class="text-sm mut">Choose your team colour</div>
-    <div id="swatches" class="flex gap-2"></div>
+    <div class="text-sm mut">🐱 You get your own cat colour automatically</div>
+    <div id="swatches" class="hidden"></div>
     <button id="go" class="btn">Sign up / Log in</button>
     <button id="demo" class="btn alt">⚡ Quick Demo Login</button>
     <p id="aerr" class="text-sm" style="color:#ef4444"></p>
@@ -68,6 +69,7 @@ html,body{height:100%;margin:0}body{background:var(--bg);color:var(--tx);font-fa
   <div class="fixed left-2 right-2 flex gap-2 items-center z-[1000]" style="top:calc(env(safe-area-inset-top,0px) + 8px)">
     <div class="card px-3 py-2 flex items-center gap-2 flex-1 min-w-0"><span id="hdot" class="w-4 h-4 rounded-full shrink-0"></span><b id="hname" class="truncate"></b><span id="harea" class="text-sm mut ml-auto whitespace-nowrap"></span></div>
     <button id="mode" class="card px-3 py-2 text-sm font-semibold">🎮 Sim</button>
+    <button id="snd" class="card px-3 py-2">🔊</button>
     <button id="center" class="card px-3 py-2">🎯</button>
   </div>
   <div id="toast" class="hidden fixed left-1/2 -translate-x-1/2 z-[1100] card px-4 py-2 text-sm font-semibold" style="top:calc(env(safe-area-inset-top,0px) + 64px)"></div>
@@ -92,7 +94,51 @@ const dist=(a,b)=>turf.distance([a[1],a[0]],[b[1],b[0]],{units:'meters'});
 const fmt=a=>a>=1e6?(a/1e6).toFixed(2)+' km²':Math.round(a).toLocaleString()+' m²';
 const show=id=>{['setup','auth','game'].forEach(s=>$('#s-'+s).classList.toggle('hidden',s!==id))};
 const S={region:null,r:5000,profile:null,mode:'sim'};
-let map,me,players=[],watch=null,gpsFixed=false,tt;
+let map,me,players=[],watch=null,gpsFixed=false,tt,myId=null,synced=false;
+
+/* ---------- sound (synthesised, no files) ---------- */
+let muted=false,ac=null;
+const AC=window.AudioContext||window.webkitAudioContext;
+function A(){try{if(!ac&&AC)ac=new AC();if(ac&&ac.state==='suspended')ac.resume()}catch(e){}return ac}
+addEventListener('pointerdown',()=>A());
+function tone(f,d=.15,type='sine',v=.15,when=0,to){
+  if(muted||!A())return;const t=ac.currentTime+when,o=ac.createOscillator(),g=ac.createGain();
+  o.type=type;o.frequency.setValueAtTime(f,t);if(to)o.frequency.exponentialRampToValueAtTime(to,t+d);
+  g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.0001,t+d);
+  o.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+d+.02);
+}
+function meow(pitch=1,len=.45,vol=.18,when=0){
+  if(muted||!A())return;const t=ac.currentTime+when,o=ac.createOscillator(),g=ac.createGain(),f=ac.createBiquadFilter();
+  o.type='sawtooth';f.type='bandpass';f.Q.value=3;
+  o.frequency.setValueAtTime(500*pitch,t);o.frequency.linearRampToValueAtTime(900*pitch,t+len*.35);o.frequency.linearRampToValueAtTime(450*pitch,t+len);
+  f.frequency.setValueAtTime(900,t);f.frequency.linearRampToValueAtTime(1800,t+len*.4);f.frequency.linearRampToValueAtTime(700,t+len);
+  g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+.05);g.gain.exponentialRampToValueAtTime(.0001,t+len);
+  o.connect(f);f.connect(g);g.connect(ac.destination);o.start(t);o.stop(t+len+.02);
+}
+const sfx={
+  claim(){[523,659,784,1047].forEach((f,i)=>tone(f,.2,'triangle',.18,i*.09));tone(2093,.35,'sine',.06,.38);meow(1.35,.3,.1,.42)},
+  steal(){meow(.7,.6,.22);tone(220,.4,'sawtooth',.12,.1,70);[392,330,262].forEach((f,i)=>tone(f,.15,'square',.07,.35+i*.1))},
+  lost(){tone(400,.55,'sawtooth',.12,0,110);meow(.6,.75,.15,.15)},
+  gps(){tone(660,.1,'sine',.15);tone(990,.18,'sine',.15,.1)},
+  tick(){tone(280+Math.random()*80,.04,'square',.035)},
+  hello(){meow(1.25,.3,.12)},
+  click(){tone(500,.08,'triangle',.12)}
+};
+
+/* ---------- unique colour per player + cat icon ---------- */
+function colorFor(id){
+  let h=0;for(const ch of String(id))h=(h*31+ch.charCodeAt(0))>>>0;
+  const hue=h%360,l=.5,a=.78*Math.min(l,1-l);
+  const f=n=>{const k=(n+hue/30)%12;const c=l-a*Math.max(Math.min(k-3,9-k,1),-1);return Math.round(255*c).toString(16).padStart(2,'0')};
+  return '#'+f(0)+f(8)+f(4);
+}
+const catSVG=c=>`<svg viewBox="0 0 48 48"><path d="M7 22L9 4L22 14Z" fill="${c}" stroke="#111" stroke-width="2.2" stroke-linejoin="round"/><path d="M41 22L39 4L26 14Z" fill="${c}" stroke="#111" stroke-width="2.2" stroke-linejoin="round"/><path d="M11 17L11.5 9L17 13Z" fill="#fbb"/><path d="M37 17L36.5 9L31 13Z" fill="#fbb"/><ellipse cx="24" cy="29" rx="19" ry="15" fill="${c}" stroke="#111" stroke-width="2.2"/><ellipse cx="16" cy="27" rx="4" ry="5" fill="#fff"/><ellipse cx="32" cy="27" rx="4" ry="5" fill="#fff"/><ellipse cx="16" cy="27.5" rx="1.8" ry="4" fill="#111"/><ellipse cx="32" cy="27.5" rx="1.8" ry="4" fill="#111"/><path d="M21.5 33H26.5L24 36Z" fill="#f48"/><path d="M24 36Q21 40 18 38M24 36Q27 40 30 38" fill="none" stroke="#111" stroke-width="1.6" stroke-linecap="round"/><path d="M3 31L13 33M3 37L13 36M45 31L35 33M45 37L35 36" stroke="#111" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+function getId(){
+  if(myId)return myId;
+  try{myId=localStorage.getItem('tw_id');if(!myId){myId='p'+Math.random().toString(36).slice(2,10);localStorage.setItem('tw_id',myId)}}
+  catch(e){myId='p'+Math.random().toString(36).slice(2,10)}
+  return myId;
+}
 
 /* ---------- backend adapter ---------- */
 const Backend={
@@ -123,8 +169,8 @@ COLORS.slice(0,5).forEach(([n,c],i)=>{const b=document.createElement('button');b
 async function enter(phone,name){S.profile=await Backend.signIn(phone,{name,color:col});startGame()}
 $('#go').onclick=()=>{const p=$('#phone').value.replace(/\D/g,''),u=$('#uname').value.trim();
   if(!/^[6-9]\d{9}$/.test(p))return $('#aerr').textContent='Enter a valid 10-digit mobile number.';
-  if(!u)return $('#aerr').textContent='Pick a username.';enter('+91'+p,u)};
-$('#demo').onclick=()=>enter('+919999999999',$('#uname').value.trim().slice(0,16)||'Runner');
+  if(!u)return $('#aerr').textContent='Pick a username.';A();enter('+91'+p,u)};
+$('#demo').onclick=()=>{A();enter('+919999999999',$('#uname').value.trim().slice(0,16)||'Runner')};
 
 /* ---------- 3. game ---------- */
 function startGame(){
@@ -136,6 +182,7 @@ function startGame(){
     L.polyline([off(c,d+rnd(),-R),off(c,d+rnd(),R)],{color:'var(--road)',weight:3,opacity:.45,interactive:false}).addTo(map)}
   const ring=L.circle(c,{radius:R,color:'#f43f5e',weight:2,dashArray:'8 8',fill:false,interactive:false}).addTo(map);
   map.setMaxBounds(ring.getBounds().pad(.1));
+  S.profile.color=colorFor(getId());
   me=mkPlayer('me',S.profile.name,S.profile.color,c,false);
   $('#hdot').style.background=me.color;$('#hname').textContent=me.name;board();setMode('gps');
   setInterval(board,1500);setInterval(()=>pub(me),5000);setInterval(()=>players.forEach(p=>p.bot&&p.mk.setOpacity(Date.now()-p.t<90000?1:.35)),10000);connectDb();
@@ -145,7 +192,7 @@ function mkPlayer(id,name,color,ll,bot){
   const p={id,name,color,bot,pos:ll,lastIn:ll,trail:[],terr:null,area:0,plan:[]};
   p.layer=L.geoJSON(null,{style:{color,weight:2,fillColor:color,fillOpacity:.4},interactive:false}).addTo(map);
   p.line=L.polyline([],{color,weight:4,dashArray:'6 6',interactive:false}).addTo(map);
-  p.mk=L.marker(ll,{icon:L.divIcon({className:'',iconSize:[0,0],html:`<div class="pin" style="--c:${color}"><b>${esc(name)}</b></div>`}),interactive:false,zIndexOffset:bot?0:500}).addTo(map);
+  p.mk=L.marker(ll,{icon:L.divIcon({className:'',iconSize:[0,0],html:`<div class="cat">${catSVG(color)}<b>${esc(name)}</b></div>`}),interactive:false,zIndexOffset:bot?0:500}).addTo(map);
   if(!bot)seed(p,ll);players.push(p);return p;
 }
 const seed=(p,ll)=>setTerr(p,turf.circle([ll[1],ll[0]],45,{units:'meters',steps:14}));
@@ -179,8 +226,8 @@ function claim(p,poly){
   players.forEach(o=>{if(o===p||!o.terr)return;
     try{const b=o.area,d=turf.difference(o.terr,poly),a=d?turf.area(d):0;
       if(b-a>1){stolen+=b-a;setTerr(o,d);const s=d?JSON.stringify(d):'';o.terrStr=s;if(coll)coll.doc(o.id).update({terr:s}).catch(()=>{})}}catch(e){}});
-  if(stolen>1)toast(`${p.name} stole ${fmt(stolen)}${p===me?' 🔥':''}`);
-  else if(p===me)toast(`+${fmt(p.area-before)} claimed`);
+  if(stolen>1){toast(`${p.name} stole ${fmt(stolen)}${p===me?' 🔥':''}`);if(p===me)sfx.steal()}
+  else if(p===me){toast(`+${fmt(p.area-before)} claimed`);sfx.claim()}
   pub(p,true);board();
 }
 
@@ -188,7 +235,7 @@ function claim(p,poly){
 const DB='https://turfwalk-ae8d6-default-rtdb.asia-southeast1.firebasedatabase.app';
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const parse=s=>{try{return s?JSON.parse(s):null}catch(e){return null}};
-let coll=null,myId=null,lastPub=0,lastForce=0;
+let coll=null,lastPub=0,lastForce=0;
 function mkColl(path){
   const u=id=>`${DB}/${path}/${id}.json`;
   return{
@@ -210,18 +257,17 @@ function onDoc(id,d){
   const t=parse(d.terr);
   if(id===myId){
     if(!me.loaded){me.loaded=true;if(t){me.terrStr=d.terr;setTerr(me,t);const ll=[+d.lat,+d.lng];if(isFinite(ll[0])&&isFinite(ll[1])){me.pos=ll;me.lastIn=ll;me.mk.setLatLng(ll)}}}
-    else if(Date.now()-lastForce>6000&&d.terr!==undefined&&d.terr!==me.terrStr){me.terrStr=d.terr;if(t)setTerr(me,t);else{seed(me,me.pos);pub(me,true)}toast('Rivals took some of your land!')}
+    else if(Date.now()-lastForce>6000&&d.terr!==undefined&&d.terr!==me.terrStr){me.terrStr=d.terr;if(t)setTerr(me,t);else{seed(me,me.pos);pub(me,true)}toast('Rivals took some of your land!');sfx.lost()}
     return;
   }
   let p=players.find(x=>x.id===id);
-  const col=/^#[0-9a-f]{6}$/i.test(d.color)?d.color:'#888888',ll=[+d.lat||S.region.c[0],+d.lng||S.region.c[1]];
-  if(!p)p=mkPlayer(id,String(d.name||'Player').slice(0,12),col,ll,true);
+  const col=colorFor(id),ll=[+d.lat||S.region.c[0],+d.lng||S.region.c[1]];
+  if(!p){p=mkPlayer(id,String(d.name||'Player').slice(0,12),col,ll,true);if(synced)sfx.hello()}
   p.t=+d.t||0;p.pos=ll;p.mk.setLatLng(ll);p.mk.setOpacity(Date.now()-p.t<90000?1:.35);
   if(d.terr!==p.terrStr){p.terrStr=d.terr;setTerr(p,t)}
 }
 async function connectDb(){
-  try{myId=localStorage.getItem('tw_id');if(!myId){myId='p'+Math.random().toString(36).slice(2,10);localStorage.setItem('tw_id',myId)}}
-  catch(e){myId='p'+Math.random().toString(36).slice(2,10)}
+  getId();
   const key=('r_'+S.region.c[0].toFixed(1)+'_'+S.region.c[1].toFixed(1)).replace(/[^a-z0-9]/gi,'_');
   coll=mkColl('regions/'+key+'/players');
   let bad=0;
@@ -233,27 +279,37 @@ async function connectDb(){
       board();
     }catch(e){if(++bad===2)toast('Live sync lost – check internet / database rules')}
   };
-  await sync();setInterval(sync,3000);
+  await sync();synced=true;setInterval(sync,3000);
   toast('🌐 Live – friends in this region will appear');
 }
 
 /* controls: GPS or simulated D-pad */
+let simSnap=null;
 function setMode(m){
-  S.mode=m;if(watch!=null){navigator.geolocation.clearWatch(watch);watch=null}
+  const prev=S.mode;S.mode=m;if(watch!=null){navigator.geolocation.clearWatch(watch);watch=null}
+  /* entering Sim: remember the real state. Back to GPS: throw away everything done in Sim */
+  if(m==='sim'&&prev!=='sim'&&me&&!simSnap)simSnap={terr:me.terr?JSON.parse(JSON.stringify(me.terr)):null};
+  if(m==='gps'&&prev==='sim'&&me&&simSnap){
+    if(simSnap.terr)setTerr(me,simSnap.terr);
+    me.terrStr=me.terr?JSON.stringify(me.terr):'';
+    me.trail=[];me.line.setLatLngs([]);gpsFixed=false;simSnap=null;
+    toast('Sim reset – back to real GPS');pub(me,true);board();
+  }
   $('#mode').textContent=m==='sim'?'🎮 Sim':'📡 GPS';$('#dpad').style.display=m==='sim'?'grid':'none';
   if(m==='gps'){
     if(!navigator.geolocation){toast('GPS not available – using Sim mode');return setMode('sim')}
     toast('Waiting for GPS… allow location access');
     watch=navigator.geolocation.watchPosition(pos=>{const ll=[pos.coords.latitude,pos.coords.longitude];
       if(dist(ll,S.region.c)>S.r)return toast('GPS is outside your downloaded region');
-      if(!gpsFixed){gpsFixed=true;toast('📡 GPS locked');me.trail=[];me.line.setLatLngs([]);me.lastIn=ll;if(!me.terrStr)seed(me,ll);pub(me,true)}
+      if(!gpsFixed){gpsFixed=true;toast('📡 GPS locked');sfx.gps();me.trail=[];me.line.setLatLngs([]);me.lastIn=ll;if(!me.terrStr)seed(me,ll);pub(me,true)}
       move(me,ll);map.panTo(ll)},e=>{toast(e.code===1?'Location permission denied – allow it in browser settings. Using Sim mode':'GPS error: '+e.message+' – using Sim mode');setMode('sim')},{enableHighAccuracy:true,maximumAge:2000,timeout:20000});
   }
   fit();
 }
-$('#mode').onclick=()=>setMode(S.mode==='sim'?'gps':'sim');
+$('#mode').onclick=()=>{sfx.click();setMode(S.mode==='sim'?'gps':'sim')};
+$('#snd').onclick=()=>{muted=!muted;$('#snd').textContent=muted?'🔇':'🔊';if(!muted)sfx.click()};
 $('#center').onclick=()=>map.setView(me.pos,16);
-function step(dx,dy){if(S.mode!=='sim')return;move(me,off(me.pos,dx*30,dy*30));map.panTo(me.pos,{animate:false})}
+function step(dx,dy){if(S.mode!=='sim')return;sfx.tick();move(me,off(me.pos,dx*30,dy*30));map.panTo(me.pos,{animate:false})}
 document.querySelectorAll('#dpad [data-d]').forEach(b=>{const [dx,dy]=b.dataset.d.split(',').map(Number);let t;
   b.onpointerdown=e=>{e.preventDefault();step(dx,dy);t=setInterval(()=>step(dx,dy),180)};
   ['pointerup','pointerleave','pointercancel'].forEach(ev=>b.addEventListener(ev,()=>clearInterval(t)))});
@@ -269,7 +325,7 @@ function fit(){$('#dpad').style.bottom=($('#sheet').offsetHeight+22)+'px'}
 function board(){
   const total=Math.PI*S.r*S.r,rows=[...players].sort((a,b)=>b.area-a.area);
   $('#harea').textContent=fmt(me.area)+' · '+(me.area/total*100).toFixed(2)+'%';
-  $('#lb').innerHTML=rows.map((p,i)=>`<div class="flex items-center gap-3 py-2" style="border-top:1px solid var(--bd)"><b class="w-5 mut">${i+1}</b><span class="w-4 h-4 rounded-full" style="background:${p.color}"></span><span class="flex-1 truncate ${p===me?'font-bold':''}">${esc(p.name)}${p===me?' (you)':''}</span><span class="text-right text-sm"><b>${fmt(p.area)}</b><br><span class="mut">${(p.area/total*100).toFixed(2)}% of map</span></span></div>`).join('')+(rows.length<2?'<p class="text-sm mut pt-2">No rivals online yet. Share this link with friends so they can join your region.</p>':'');
+  $('#lb').innerHTML=rows.map((p,i)=>`<div class="flex items-center gap-3 py-2" style="border-top:1px solid var(--bd)"><b class="w-5 mut">${i+1}</b><span class="w-4 h-4 rounded-full" style="background:${p.color}"></span><span class="flex-1 truncate ${p===me?'font-bold':''}">🐱 ${esc(p.name)}${p===me?' (you)':''}</span><span class="text-right text-sm"><b>${fmt(p.area)}</b><br><span class="mut">${(p.area/total*100).toFixed(2)}% of map</span></span></div>`).join('')+(rows.length<2?'<p class="text-sm mut pt-2">No rivals online yet. Share this link with friends so they can join your region.</p>':'');
   fit();
 }
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.remove('hidden');clearTimeout(tt);tt=setTimeout(()=>t.classList.add('hidden'),2600)}
